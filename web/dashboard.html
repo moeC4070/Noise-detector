@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noise detector</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg: #e8edf1;
+    --panel: #f6f8fa;
+    --ink: #14213d;
+    --muted: #5c6b80;
+    --line: #c9d3dd;
+    --quiet: #1f8a7d;
+    --busy: #d98e1f;
+    --loud: #c8374b;
+    --state: var(--quiet);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101a2b; --panel: #172338; --ink: #e8eef6; --muted: #93a3ba; --line: #2b3b57;
+      --quiet: #3cc4b3; --busy: #f0b24a; --loud: #ff6b7d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+    min-height: 100vh; padding: 24px;
+  }
+  main { max-width: 1040px; margin: 0 auto; display: grid; gap: 20px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 1.4rem; font-weight: 700; font-stretch: 85%; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { font-size: .85rem; padding: 6px 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .pill.ok .dot { background: var(--quiet); }
+  .pill.bad .dot { background: var(--loud); }
+  .grid { display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 20px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } body { padding: 14px; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+  .reading { display: flex; flex-direction: column; justify-content: space-between; border-left: 10px solid var(--state); transition: border-color .3s; }
+  .db { font-size: clamp(5rem, 14vw, 8.5rem); font-weight: 900; font-stretch: 62%; line-height: .9; letter-spacing: -.02em; color: var(--state); font-variant-numeric: tabular-nums; }
+  .unit { font-size: 1.1rem; color: var(--muted); font-weight: 500; }
+  .state { font-size: 1.6rem; font-weight: 700; margin-top: 12px; }
+  .meta { color: var(--muted); font-size: .9rem; margin-top: 18px; display: grid; gap: 4px; }
+  .reading.alarm { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { background: color-mix(in srgb, var(--loud) 12%, var(--panel)); } }
+  @media (prefers-reduced-motion: reduce) { .reading.alarm { animation: none; } }
+  canvas { width: 100%; height: 280px; display: block; }
+  h2 { margin: 0 0 12px; font-size: 1rem; font-weight: 700; }
+    label { display: block; font-size: .9rem; color: var(--muted); margin-bottom: 6px; }
+  input[type=range] { width: 100%; accent-color: var(--loud); }
+  input[type=text] { width: 100%; padding: 9px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
+  button { margin-top: 8px; padding: 9px 16px; border-radius: 6px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--busy); outline-offset: 2px; }
+  .thr-row { display: flex; align-items: baseline; justify-content: space-between; }
+  .thr-val { font-size: 1.6rem; font-weight: 800; font-stretch: 75%; color: var(--loud); }
+  ul { list-style: none; margin: 0; padding: 0; max-height: 170px; overflow-y: auto; }
+  li { padding: 8px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; font-size: .95rem; }
+  li:last-child { border-bottom: 0; }
+  .empty { color: var(--muted); font-size: .95rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Noise detector</h1>
+    <div class="pills">
+      <span class="pill" id="pillBroker"><span class="dot"></span><span id="txtBroker">Connecting to broker</span></span>
+      <span class="pill" id="pillDevice"><span class="dot"></span><span id="txtDevice">Device offline</span></span>
+    </div>
+  </header>
+
+  <section class="grid">
+    <div class="panel reading" id="reading">
+      <div>
+        <div class="db"><span id="db">--</span> <span class="unit">dB</span></div>
+        <div class="state" id="state">Waiting for data</div>
+      </div>
+      <div class="meta">
+        <span>Peak this session: <b id="peak">--</b> dB</span>
+        <span>Last update: <b id="last">--</b></span>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Last 2 minutes</h2>
+      <canvas id="chart"></canvas>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Alert threshold</h2>
+      <div class="thr-row"><label for="thr">Alarm when noise reaches</label><span class="thr-val"><span id="thrVal">70</span> dB</span></div>
+      <input type="range" id="thr" min="30" max="120" value="70">
+      <label style="margin-top:10px">Changes are sent to the ESP32 and switch its red LED.</label>
+  </section>
+
+  <section class="panel">
+    <h2>Noise alerts</h2>
+    <ul id="log"><li class="empty">No alerts yet. Raise the sound level in Wokwi to trigger one.</li></ul>
+  </section>
+</main>
+
+<script>
+const BROKER = "wss://broker.hivemq.com:8884/mqtt";
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+const base = "noise-iot/Zammouri-Smaili";
+
+const MAX_POINTS = 120;
+let points = [];
+let threshold = 70;
+let peak = null;
+let wasAlarm = false;
+let client = null;
+
+function setPill(pill, txt, cls, text) {
+  $(pill).className = "pill " + cls;
+  $(txt).textContent = text;
+}
+
+function connect() {
+  if (client) client.end(true);
+  setPill("pillBroker", "txtBroker", "", "Connecting to broker");
+  setPill("pillDevice", "txtDevice", "", "Device offline");
+  client = mqtt.connect(BROKER, { reconnectPeriod: 3000, clientId: "dash-" + Math.random().toString(16).slice(2, 8) });
+
+  client.on("connect", () => {
+    setPill("pillBroker", "txtBroker", "ok", "Broker connected");
+    client.subscribe([base + "/data", base + "/status", base + "/threshold"]);
+  });
+  client.on("reconnect", () => setPill("pillBroker", "txtBroker", "", "Reconnecting"));
+  client.on("offline", () => setPill("pillBroker", "txtBroker", "bad", "Broker unreachable"));
+  client.on("error", () => setPill("pillBroker", "txtBroker", "bad", "Connection error"));
+
+  client.on("message", (topic, payload) => {
+    const text = payload.toString();
+    if (topic === base + "/status") {
+      const on = text === "online";
+      setPill("pillDevice", "txtDevice", on ? "ok" : "bad", on ? "Device online" : "Device offline");
+    } else if (topic === base + "/threshold") {
+      setThreshold(parseInt(text, 10), false);
+    } else if (topic === base + "/data") {
+      try { handleData(JSON.parse(text)); } catch (e) {}
+    }
+  });
+}
+
+function stateFor(db) {
+  if (db >= threshold) return { name: "Too loud", color: "--loud" };
+  if (db >= threshold - 15) return { name: "Getting noisy", color: "--busy" };
+  return { name: "Quiet", color: "--quiet" };
+}
+
+function handleData(d) {
+  const db = d.db;
+  if (typeof d.threshold === "number") setThreshold(d.threshold, false);
+  points.push(db);
+  if (points.length > MAX_POINTS) points.shift();
+  peak = peak === null ? db : Math.max(peak, db);
+
+  const st = stateFor(db);
+  document.documentElement.style.setProperty("--state", `var(${st.color})`);
+  $("db").textContent = db;
+  $("state").textContent = st.name;
+  $("peak").textContent = peak;
+  $("last").textContent = new Date().toLocaleTimeString();
+  $("reading").classList.toggle("alarm", !!d.alarm);
+
+  if (d.alarm && !wasAlarm) addAlert(db);
+  wasAlarm = !!d.alarm;
+  draw();
+}
+
+function addAlert(db) {
+  const ul = $("log");
+  if (ul.firstElementChild && ul.firstElementChild.classList.contains("empty")) ul.innerHTML = "";
+  const li = document.createElement("li");
+  li.innerHTML = `<span>Noise reached <b>${db} dB</b></span><span>${new Date().toLocaleTimeString()}</span>`;
+  ul.prepend(li);
+}
+
+function setThreshold(v, send) {
+  if (isNaN(v)) return;
+  threshold = v;
+  $("thr").value = v;
+  $("thrVal").textContent = v;
+  if (send && client && client.connected) client.publish(base + "/threshold", String(v), { retain: true });
+  draw();
+}
+$("thr").addEventListener("input", e => { threshold = +e.target.value; $("thrVal").textContent = threshold; draw(); });
+$("thr").addEventListener("change", e => setThreshold(+e.target.value, true));
+
+
+
+function draw() {
+  const c = $("chart");
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d");
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+
+  const L = 36, R = 8, T = 8, B = 8, MIN = 30, MAX = 120;
+  const y = v => T + (1 - (v - MIN) / (MAX - MIN)) * (h - T - B);
+  const x = i => L + (i / (MAX_POINTS - 1)) * (w - L - R);
+
+  g.font = "12px Archivo, system-ui, sans-serif";
+  g.textBaseline = "middle";
+  g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.lineWidth = 1;
+  for (let v = 40; v <= 120; v += 20) {
+    g.beginPath(); g.moveTo(L, y(v)); g.lineTo(w - R, y(v)); g.stroke();
+    g.fillText(v, 4, y(v));
+  }
+
+  g.strokeStyle = css("--loud"); g.setLineDash([6, 5]); g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(L, y(threshold)); g.lineTo(w - R, y(threshold)); g.stroke();
+  g.setLineDash([]);
+
+  if (!points.length) return;
+  const off = MAX_POINTS - points.length;
+  g.lineWidth = 2.5; g.lineJoin = "round";
+  for (let i = 1; i < points.length; i++) {
+    const v = points[i];
+    g.strokeStyle = css(v >= threshold ? "--loud" : v >= threshold - 15 ? "--busy" : "--quiet");
+    g.beginPath();
+    g.moveTo(x(off + i - 1), y(points[i - 1]));
+    g.lineTo(x(off + i), y(v));
+    g.stroke();
+  }
+}
+window.addEventListener("resize", draw);
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+
+connect();
+draw();
+</script>
+</body>
+</html>

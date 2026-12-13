@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "author": "Noise detector",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    {
+      "type": "wokwi-big-sound-sensor",
+      "id": "mic1",
+      "top": 9,
+      "left": -207.2,
+      "rotate": 180,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led1",
+      "top": 44.4,
+      "left": -351.4,
+      "attrs": { "color": "red" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 109.55,
+      "left": -297.6,
+      "attrs": { "value": "220" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "mic1:VCC", "esp:3V3", "red", [] ],
+    [ "mic1:GND", "esp:GND.1", "black", [ "h9.6", "v124.7" ] ],
+    [ "mic1:AO", "esp:34", "green", [] ],
+    [ "mic1:DO", "esp:27", "blue", [] ],
+    [ "esp:26", "r1:2", "green", [ "h-71.81", "h-8.4" ] ],
+    [ "r1:1", "led1:A", "green", [] ],
+    [ "led1:C", "esp:GND.1", "black", [ "v67.2", "h341.01" ] ]
+  ],
+  "dependencies": {}
+}
